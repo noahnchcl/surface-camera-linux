@@ -1,0 +1,315 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Shows the built-in Surface cameras as normal webcams, on demand.
+
+libcamera (software image processing) -> v4l2loopback "Surface Front/Back Camera".
+The sensor and its LED are on only while an application uses the camera. Black
+frames bridge the start, and the camera keeps running for a few seconds after
+the last application left, because browsers reopen it often.
+
+The approach follows sp9-webcam-relay by loisBreant (MIT).
+"""
+import configparser
+import fcntl
+import mmap
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import gi
+
+gi.require_version("Gst", "1.0")
+gi.require_version("GstApp", "1.0")
+from gi.repository import GLib, Gst, GstApp  # noqa: E402,F401
+
+CAM = "/opt/surface-camera/bin/cam"
+CONF = "/etc/surface-camera.conf"
+SIDES = {"front": "Surface Front Camera", "back": "Surface Back Camera"}
+FPS, IDLE_FPS, START_FPS, GRACE_S = 30, 1, 15, 5
+
+SUBSCRIBE_EVENT = 0x4020565A
+DQEVENT = 0x80885659
+CLIENT_USAGE = 0x08000000   # private event of Ubuntu's v4l2loopback patch
+SEND_INITIAL = 1
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def cameras():
+    out = subprocess.run([CAM, "-l"], capture_output=True, text=True, timeout=30).stdout
+    return {side: ident for side, ident in re.findall(r"Internal (front|back) camera \((.+)\)", out)}
+
+
+def loopbacks():
+    base, found = "/sys/devices/virtual/video4linux", {}
+    for d in os.listdir(base) if os.path.isdir(base) else []:
+        with open(f"{base}/{d}/name") as f:
+            found[f.read().strip()] = f"/dev/{d}"
+    return found
+
+
+def notify_ready():
+    """Tells systemd that both webcams are up (sd_notify)."""
+    path = os.environ.get("NOTIFY_SOCKET")
+    if path:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(b"READY=1", "\0" + path[1:] if path[0] == "@" else path)
+
+
+class Webcam:
+    """The writing side of a v4l2loopback device. GStreamer's v4l2sink always
+    uses 3 buffers, and with so few PipeWire stops after the first picture."""
+    BUFFERS = 8
+
+    def __init__(self, device, width, height):
+        self.lock, self.size = threading.Lock(), width * height * 2
+        self.fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+        fmt = bytearray(208)
+        # YUYV, progressive, BT.709 limited range
+        struct.pack_into("I4x12I", fmt, 0, 2, width, height, 0x56595559, 1, width * 2, self.size, 3, 0xfeedcafe, 0, 2, 2, 1)
+        fcntl.ioctl(self.fd, 0xC0D05605, fmt)                       # VIDIOC_S_FMT
+        if struct.unpack_from("2I", fmt, 8) != (width, height):
+            raise OSError(f"{device} is in use with another size")
+        parm = bytearray(204)
+        struct.pack_into("5I", parm, 0, 2, 0x1000, 0, 1, FPS)
+        fcntl.ioctl(self.fd, 0xC0CC5616, parm)                      # VIDIOC_S_PARM
+        req = bytearray(struct.pack("5I", self.BUFFERS, 2, 1, 0, 0))
+        fcntl.ioctl(self.fd, 0xC0145608, req)                       # VIDIOC_REQBUFS
+        self.maps = []
+        for i in range(struct.unpack_from("I", req)[0]):
+            buf = self.buffer(i)
+            fcntl.ioctl(self.fd, 0xC0585609, buf)                   # VIDIOC_QUERYBUF
+            self.maps.append(mmap.mmap(self.fd, struct.unpack_from("I", buf, 72)[0], offset=struct.unpack_from("I", buf, 64)[0]))
+        self.next = 0
+        fcntl.ioctl(self.fd, 0x40045612, struct.pack("I", 2))       # VIDIOC_STREAMON
+
+    @staticmethod
+    def buffer(index=0, used=0):
+        buf = bytearray(88)
+        struct.pack_into("5I", buf, 0, index, 2, used, 0, 1)
+        struct.pack_into("I", buf, 60, 1)
+        return buf
+
+    def write(self, data):
+        with self.lock:
+            # Never dequeue: the driver forgets the queued buffers whenever an
+            # application opens the webcam. Writing them in turn is all it needs.
+            index, self.next = self.next, (self.next + 1) % len(self.maps)
+            self.maps[index][:self.size] = data
+            fcntl.ioctl(self.fd, 0xC058560F, self.buffer(index, self.size))     # VIDIOC_QBUF
+
+
+# The front sensor hangs when its power returns too soon: 0.1 s off is not
+# enough, 1 s is. The driver itself cuts the power 1 s after the last picture.
+REST_S = 2.5
+# No picture for this long means that the sensor hangs, so switch it off and on
+STALL_S = 4
+TRIES = 5
+
+
+class Relay:
+    waiting = 0
+
+    def __init__(self, side, camera, device, width, height, flip, on_fail):
+        self.side, self.camera, self.w, self.h = side, camera, width, height
+        self.on_fail = on_fail
+        self.flip = f"! videoflip method={flip} " if flip != "none" else ""
+        Relay.waiting += 1
+        self.device, self.out = device, Webcam(device, width, height)
+        self.black = b"\x10\x80" * (width * height)
+        self.cam = None
+        self.frames = self.clients = self.stop_timer = self.black_timer = 0
+        self.start_timer = self.tries = 0
+        self.stopped = -REST_S
+        self.black_rate(IDLE_FPS)
+        self.push_black()
+        self.subscribe()
+
+    def log(self, *a):
+        log(f"{self.side}:", *a)
+
+    def subscribe(self):
+        fd = self.out.fd
+        fcntl.ioctl(fd, SUBSCRIBE_EVENT, struct.pack("III5I", CLIENT_USAGE, 0, SEND_INITIAL, *[0] * 5))
+        GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, fd, GLib.IOCondition.PRI, self.on_event, fd)
+        self.log("ready on", self.device)
+        Relay.waiting -= 1
+        if not Relay.waiting:
+            notify_ready()
+
+    def on_event(self, _fd, _cond, fd):
+        buf, pending = bytearray(136), 1
+        while pending:
+            try:
+                fcntl.ioctl(fd, DQEVENT, buf)
+            except OSError:
+                break
+            kind, count = struct.unpack_from("I4xI", buf, 0)
+            pending = struct.unpack_from("I", buf, 72)[0]
+            if kind == CLIENT_USAGE:
+                self.on_clients(count)
+        return True
+
+    def push(self, data):
+        try:
+            self.out.write(data)
+        except OSError as e:
+            self.log("output error:", e)
+            GLib.idle_add(self.on_fail)
+
+    def push_black(self):
+        self.push(self.black)
+        return True
+
+    def black_rate(self, fps):
+        if self.black_timer:
+            GLib.source_remove(self.black_timer)
+        self.black_timer = GLib.timeout_add(1000 // fps, self.push_black) if fps else 0
+        return False
+
+    def on_clients(self, count):
+        self.clients = count
+        if count:
+            if self.stop_timer:
+                GLib.source_remove(self.stop_timer)
+                self.stop_timer = 0
+            if self.cam is None:
+                self.start_soon()
+        else:
+            self.tries = 0      # the next app gets all attempts again
+            if self.cam is not None and not self.stop_timer:
+                self.stop_timer = GLib.timeout_add_seconds(GRACE_S, self.grace_over)
+
+    def grace_over(self):
+        self.stop_timer = 0
+        return self.stop()
+
+    def start_soon(self):
+        if not self.start_timer:
+            wait = max(0, self.stopped + REST_S - time.monotonic())
+            self.start_timer = GLib.timeout_add(int(wait * 1000), self.start_now)
+
+    def start_now(self):
+        self.start_timer = 0
+        if self.clients and self.cam is None:
+            self.start()
+        return False
+
+    def watch(self, cam, seen):
+        if self.cam is not cam:
+            return False
+        if self.frames == seen:
+            self.tries += 1
+            self.log(f"no picture for {STALL_S} s, attempt {self.tries} of {TRIES}")
+            self.stop()
+            if self.tries < TRIES:
+                self.start_soon()
+            return False
+        self.tries = 0
+        GLib.timeout_add_seconds(STALL_S, self.watch, cam, self.frames)
+        return False
+
+    def start(self):
+        self.log("camera on")
+        self.frames, self.began = 0, time.monotonic()
+        self.black_rate(START_FPS)
+        self.cam = Gst.parse_launch(
+            f"libcamerasrc name=cam ! video/x-raw,width=1920,height=1080 "
+            "! queue max-size-buffers=2 leaky=downstream ! videoconvertscale n-threads=2 "
+            f"! video/x-raw,format=YUY2,colorimetry=bt709,width={self.w},height={self.h} {self.flip}"
+            "! appsink name=sink emit-signals=true drop=true max-buffers=2 sync=false")
+        cam = self.cam.get_by_name("cam")
+        cam.set_property("camera-name", self.camera)
+        if self.side == "back":
+            Gst.util_set_object_arg(cam, "af-mode", "continuous")
+        self.cam.get_by_name("sink").connect("new-sample", self.on_sample)
+        bus = self.cam.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message", self.on_cam_msg)
+        self.cam.set_state(Gst.State.PLAYING)
+        GLib.timeout_add_seconds(STALL_S, self.watch, self.cam, 0)
+
+    def on_sample(self, sink):
+        sample = sink.emit("pull-sample")
+        if sample is None:
+            return Gst.FlowReturn.EOS
+        if self.frames == 0:
+            GLib.idle_add(self.black_rate, 0)
+            self.log(f"first frame after {time.monotonic() - self.began:.1f} s")
+        self.frames += 1
+        ok, info = sample.get_buffer().map(Gst.MapFlags.READ)
+        if ok:
+            self.push(info.data)
+            sample.get_buffer().unmap(info)
+        return Gst.FlowReturn.OK
+
+    def on_cam_msg(self, _bus, msg):
+        if msg.type not in (Gst.MessageType.ERROR, Gst.MessageType.EOS):
+            return
+        self.log("camera error:", msg.parse_error()[0].message if msg.type == Gst.MessageType.ERROR else "EOS")
+        self.tries += 1
+        self.stop()
+        if self.tries < TRIES:
+            self.start_soon()
+
+    def stop(self):
+        if self.stop_timer:
+            GLib.source_remove(self.stop_timer)
+            self.stop_timer = 0
+        if self.cam is not None:
+            secs = time.monotonic() - self.began
+            self.log(f"camera off, {self.frames} frames in {secs:.0f} s")
+            self.cam.set_state(Gst.State.NULL)
+            self.cam.get_bus().remove_signal_watch()
+            self.cam = None
+            self.stopped = time.monotonic()
+        self.black_rate(IDLE_FPS)
+        return False
+
+
+def flip_method(conf, side):
+    """The back sensor is upside down, the front one delivers a mirror image."""
+    rotate = conf.getboolean(side, "rotate", fallback=side == "back")
+    mirror = conf.getboolean(side, "mirror", fallback=side == "front")
+    return {(0, 0): "none", (1, 0): "rotate-180", (0, 1): "horizontal-flip", (1, 1): "vertical-flip"}[rotate, mirror]
+
+
+def main():
+    Gst.init(None)
+    conf = configparser.ConfigParser()
+    conf.read(CONF)
+    devices, found = loopbacks(), {}
+    for _ in range(10):         # the drivers may still be loading at boot
+        found = cameras()
+        if len(found) == 2:
+            break
+        time.sleep(1)
+    loop, failed = GLib.MainLoop(), []
+
+    def fail():
+        failed.append(1)
+        loop.quit()
+
+    relays = []
+    for side, label in SIDES.items():
+        if side in found and label in devices:
+            relays.append(Relay(side, found[side], devices[label], conf.getint(side, "width", fallback=1920),
+                                conf.getint(side, "height", fallback=1080),
+                                flip_method(conf, side), fail))
+        else:
+            log(f"{side}: not available (camera {side in found}, webcam device {label in devices})")
+    if not relays:
+        return 1
+    loop.run()
+    return len(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

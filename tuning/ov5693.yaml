@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: CC0-1.0
+# Front camera. Neutral values, not taken from any vendor driver. The gain and
+# exposure limits are what the hardware follows on a Surface Pro 9.
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      flareQuantile: 0.002
+  - Awb:
+  # Measured with a chart of 24 known colours on a tablet. Without a matrix the
+  # saturation below has no effect either.
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 1.697, -0.651, -0.046,
+                -0.343,  1.659, -0.316,
+                -0.097, -0.503,  1.600 ]
+  - Denoise:
+      sigma: 0.004
+      shadowSigma: 0.004
+      chroma: 2.0
+      sharpen: 1.0
+      temporal: 0.35
+  - Adjust:
+      contrast: 1.1
+      saturation: 1.0
+  - Agc:
+      maxFrameDuration: 33333
+      minAnalogueGain: 1.0
+      maxAnalogueGain: 62.0
+      AeConstraintMode:
+        Normal:
+          lower:
+            qLo: 0.98
+            qHi: 1.0
+            yTarget: 0.45
+      flickerPeriod: @FLICKER@
+...

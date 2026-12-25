@@ -1,0 +1,4 @@
+# surface-camera-linux: memory for the software image processing (service only)
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"
+# Hide the 32 raw IPU6 nodes from desktop apps, they are not usable as webcams
+SUBSYSTEM=="video4linux", ATTR{name}=="Intel IPU6 ISYS Capture*", TAG-="uaccess", GROUP="video", MODE="0660"

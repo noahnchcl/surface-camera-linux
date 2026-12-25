@@ -1,0 +1,26 @@
+[Unit]
+Description=Surface cameras as normal webcams (started on demand)
+After=systemd-modules-load.service
+
+[Service]
+Type=notify
+TimeoutStartSec=90
+DynamicUser=yes
+SupplementaryGroups=video render
+CacheDirectory=surface-camera
+Environment=XDG_CACHE_HOME=/var/cache/surface-camera
+Environment=GST_REGISTRY_1_0=/var/cache/surface-camera/gst-registry.bin
+Environment=GST_PLUGIN_PATH=/opt/surface-camera/lib/gstreamer-1.0
+Environment=LD_LIBRARY_PATH=/opt/surface-camera/lib
+Environment=LIBCAMERA_LOG_LEVELS=*:ERROR
+EnvironmentFile=-/etc/default/surface-camera
+ExecStart=/usr/bin/python3 -I /opt/surface-camera/bin/surface-camera-relay
+# The webcams only count as cameras while this service feeds them. Desktop
+# software ignores "change" events, so announce them again from scratch.
+ExecStartPost=+/usr/bin/udevadm trigger --settle --action=remove --subsystem-match=video4linux --attr-match=name="Surface*Camera"
+ExecStartPost=+/usr/bin/udevadm trigger --settle --action=add --subsystem-match=video4linux --attr-match=name="Surface*Camera"
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

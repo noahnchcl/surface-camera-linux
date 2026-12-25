@@ -1,0 +1,24 @@
+Subject: [PATCH] media: i2c: ov5693: gate the MIPI clock lane for OVTI5693
+
+The ipu-bridge of current linux-surface kernels does not request a
+non-continuous clock yet, so also enable it for the ACPI ID OVTI5693, which
+only IPU6 Surface devices use. Idea: loisBreant, linux-surface/kernel#180.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/media/i2c/ov5693.c
++++ b/drivers/media/i2c/ov5693.c
+@@ -1302,8 +1302,11 @@
+ 		goto out_free_bus_cfg;
+ 	}
+ 
+-	ov5693->clock_ncont = bus_cfg.bus.mipi_csi2.flags &
+-			      V4L2_MBUS_CSI2_NONCONTINUOUS_CLOCK;
++	ov5693->clock_ncont =
++		(bus_cfg.bus.mipi_csi2.flags &
++		 V4L2_MBUS_CSI2_NONCONTINUOUS_CLOCK) ||
++		(has_acpi_companion(ov5693->dev) &&
++		 acpi_dev_hid_match(ACPI_COMPANION(ov5693->dev), "OVTI5693"));
+ 
+ out_free_bus_cfg:
+ 	v4l2_fwnode_endpoint_free(&bus_cfg);

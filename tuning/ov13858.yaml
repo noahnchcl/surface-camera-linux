@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: CC0-1.0
+# Rear camera. Neutral values, not taken from any vendor driver. The gain and
+# lens ranges are what the hardware follows on a Surface Pro 9.
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      flareQuantile: 0.002
+  - Awb:
+  # Measured with a chart of 24 known colours on a tablet. Without a matrix the
+  # saturation below has no effect either.
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 2.368, -1.320, -0.048,
+                -0.490,  2.189, -0.699,
+                -0.179, -0.827,  2.006 ]
+  - Denoise:
+      sigma: 0.004
+      shadowSigma: 0.004
+      chroma: 2.0
+      sharpen: 1.0
+      temporal: 0.35
+  - Adjust:
+      contrast: 1.1
+      saturation: 1.0
+  - Agc:
+      maxFrameDuration: 33333
+      minAnalogueGain: 1.0
+      maxAnalogueGain: 15.5
+      AeConstraintMode:
+        Normal:
+          lower:
+            qLo: 0.98
+            qHi: 1.0
+            yTarget: 0.45
+      flickerPeriod: @FLICKER@
+  - Af:
+      lensRange: [400, 800]
+      coarseStep: 25
+      fineStep: 25
+...
