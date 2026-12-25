@@ -48,6 +48,7 @@ Danach neu starten. Nur die per `apt` installierten Bauwerkzeuge bleiben.
 - **Frontkamera bleibt schwarz?** Der Sensor kann sich aufhängen. Der Dienst schaltet ihn dann selbst aus und wieder ein. Hilft das nicht, den Rechner ganz herunterfahren (kein Neustart) und wieder einschalten.
 - Beim Öffnen einer Kamera ist das Bild kurz schwarz, bis der Sensor läuft.
 - Nach einem Update innerhalb derselben Kernelreihe (7.3.x) werden die Treiber automatisch neu gebaut. Bei einer neuen Reihe `sudo ./install.sh` erneut ausführen. Passen die Änderungen noch nicht, bricht er ab, bevor etwas verändert wird.
+- Mit dem PipeWire 1.0.5 aus Ubuntu 24.04 kann die GNOME-Kamera-App beim Kamerawechsel abstürzen. Der Installer legt ein korrigiertes GStreamer-Plugin neben das Original (`/opt/surface-camera/lib/pipewire-fix`), eingeschaltet in `/etc/environment.d`.
 - Bildgröße und Ausrichtung: `/etc/surface-camera.conf`, danach `sudo systemctl restart surface-camera`
 - Etwas klappt nicht? `journalctl -b -u surface-camera` zeigt, was die Kameras tun.
 - Die Infrarotkamera wird nicht unterstützt.

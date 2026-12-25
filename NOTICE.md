@@ -8,9 +8,10 @@
 | `patches/kernel/` (others) | GPL-2.0-only | [surface-pro-9-linux](https://github.com/joonhoekim/surface-pro-9-linux), commit `d3203cc`, unchanged, authors in each file |
 | `patches/libcamera/` | LGPL-2.1-or-later, parts BSD-2-Clause and CC0-1.0 | same source, unchanged. Its patches with values from the Windows drivers (0021 and those building on it) are left out. |
 | `patches/libcamera/0034-*`, `0035-*` | LGPL-2.1-or-later | libcamera itself, commits `81244e73` and `8b48f906` (after v0.8.0) |
+| `patches/pipewire/` | MIT | this project, changes the GStreamer plugin of [PipeWire](https://pipewire.org) (MIT) |
 
 Licence texts: [LICENSES](LICENSES). Downloaded during installation, not contained here: driver sources of the
-linux-surface kernel (GPL-2.0), libcamera (LGPL-2.1-or-later), v4l2loopback (GPL-2.0-or-later).
+linux-surface kernel (GPL-2.0), libcamera (LGPL-2.1-or-later), v4l2loopback (GPL-2.0-or-later), PipeWire (MIT).
 
 ## sp9-webcam-relay
 

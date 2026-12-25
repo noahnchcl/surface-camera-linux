@@ -9,7 +9,8 @@ for v in $(dkms status surface-camera 2>/dev/null | sed -n 's|^surface-camera/\(
 	rm -rf "/usr/src/surface-camera-${v:?}"
 done
 rm -f /etc/systemd/system/surface-camera.service /etc/udev/rules.d/72-surface-camera.rules \
-	/etc/modprobe.d/surface-camera.conf /etc/modules-load.d/surface-camera.conf /etc/surface-camera.conf
+	/etc/modprobe.d/surface-camera.conf /etc/modules-load.d/surface-camera.conf /etc/surface-camera.conf \
+	/etc/environment.d/60-surface-camera.conf
 rm -rf /opt/surface-camera /var/cache/surface-camera /var/cache/private/surface-camera
 udevadm control --reload
 systemctl daemon-reload

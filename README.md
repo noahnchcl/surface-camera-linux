@@ -48,6 +48,7 @@ Then restart. Only the build tools installed with `apt` stay.
 - **Front camera stays black?** Its sensor can hang. The service switches it off and on by itself. If that does not help, shut the computer down completely (no restart) and start it again.
 - When you open a camera, the picture is black for a moment until the sensor runs.
 - After an update within the same kernel series (7.3.x) the drivers are rebuilt automatically. For a new series run `sudo ./install.sh` again. If the changes do not fit yet, it stops before changing anything.
+- Ubuntu 24.04 ships PipeWire 1.0.5, with which GNOME Camera can crash when switching cameras. The installer adds a corrected GStreamer plugin next to the original (`/opt/surface-camera/lib/pipewire-fix`), enabled in `/etc/environment.d`.
 - Picture size and orientation: `/etc/surface-camera.conf`, then `sudo systemctl restart surface-camera`
 - Something is wrong? `journalctl -b -u surface-camera` shows what the cameras do.
 - The infrared camera is not supported.

@@ -14,6 +14,9 @@ LOOP_SRC=v4l2loopback_0.15.3.orig.tar.gz
 LOOP_SRC_SHA=778c02e5b2138941dcce0e116defe190efb545821720f38c1f40f208eefa3964
 LOOP_DEB=v4l2loopback_0.15.3-1ubuntu2.debian.tar.xz
 LOOP_DEB_SHA=a82befe8e449f8fe80d02efcba0f70e7e0dd52030f206280d1ce30902d35c15c
+PIPEWIRE=1.0.5    # the version of Ubuntu 24.04, needs a fix for camera apps
+PIPEWIRE_URL=http://archive.ubuntu.com/ubuntu/pool/main/p/pipewire/pipewire_1.0.5.orig.tar.bz2
+PIPEWIRE_SHA=d5e5f3d0b8460e5711c1571c500156fd61768ba55a062eaeb94356abdb955a56
 KERNEL_RAW=https://raw.githubusercontent.com/linux-surface/kernel
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -45,6 +48,11 @@ install_system_files() {
 	install -D -m 0644 "$F/modules-load.conf" /etc/modules-load.d/surface-camera.conf
 	install -D -m 0644 "$F/surface-camera.service" /etc/systemd/system/surface-camera.service
 	[ -e /etc/surface-camera.conf ] || install -D -m 0644 "$F/surface-camera.conf" /etc/surface-camera.conf
+	if [ -e "$PREFIX/lib/pipewire-fix/libgstpipewire.so" ]; then
+		install -D -m 0644 "$F/environment.conf" /etc/environment.d/60-surface-camera.conf
+	else
+		rm -f /etc/environment.d/60-surface-camera.conf
+	fi
 	udevadm control --reload
 	systemctl daemon-reload
 	systemctl enable surface-camera
@@ -158,6 +166,26 @@ STAGE="$WORK/stage$PREFIX"
 rm -rf "${STAGE:?}/include" "${STAGE:?}/lib/pkgconfig"
 install_scripts "$STAGE"
 echo "libcamera built."
+# PipeWire 1.0.5 lets camera apps crash when they switch cameras
+if [ "$(dpkg-query -W -f='${source:Upstream-Version}' gstreamer1.0-pipewire 2>/dev/null)" = "$PIPEWIRE" ]; then
+	as curl -fsSL --retry 3 -o "$WORK/pipewire.tar" "$PIPEWIRE_URL"
+	echo "$PIPEWIRE_SHA  $WORK/pipewire.tar" | sha256sum -c --quiet
+	as tar -C "$WORK" -xf "$WORK/pipewire.tar"
+	PW="$WORK/pipewire-$PIPEWIRE"
+	as patch -d "$PW" -p1 -s < "$WORK/patches/pipewire/0001-gst-copy-buffers-by-default.patch"
+	as mkdir -p "$PW/gen/pipewire"
+	sed 's/@PIPEWIRE_VERSION_MAJOR@/1/;s/@PIPEWIRE_VERSION_MINOR@/0/;s/@PIPEWIRE_VERSION_MICRO@/5/;s/@PIPEWIRE_API_VERSION@/0.3/' \
+		"$PW/src/pipewire/version.h.in" | as tee "$PW/gen/pipewire/version.h" >/dev/null
+	printf '#define %s\n' 'PACKAGE "pipewire"' 'PACKAGE_NAME "PipeWire"' 'PACKAGE_STRING "PipeWire 1.0.5"' \
+		'PACKAGE_VERSION "1.0.5"' 'HAVE_GSTREAMER_DEVICE_PROVIDER 1' | as tee "$PW/gen/config.h" >/dev/null
+	GST="gstreamer-1.0 gstreamer-base-1.0 gstreamer-video-1.0 gstreamer-audio-1.0 gstreamer-allocators-1.0"
+	# shellcheck disable=SC2046,SC2086
+	as gcc -O2 -shared -fPIC -fvisibility=hidden -D_GNU_SOURCE -DHAVE_CONFIG_H -I"$PW/gen" -I"$PW/src" -I"$PW/spa/include" \
+		$(pkg-config --cflags $GST) "$PW"/src/gst/*.c -o "$PW/gen/libgstpipewire.so" -l:libpipewire-0.3.so.0 $(pkg-config --libs $GST) ||
+		die "the PipeWire fix does not build. Nothing was changed."
+	install -D -s -m 0644 "$PW/gen/libgstpipewire.so" "$STAGE/lib/pipewire-fix/libgstpipewire.so"
+	echo "PipeWire fix built."
+fi
 [ $BUILD_ONLY = 0 ] || { find "$STAGE" -type f | sed "s|$WORK/stage||"; echo "Build test finished, nothing installed."; exit 0; }
 
 step 5/6 "Installing"
