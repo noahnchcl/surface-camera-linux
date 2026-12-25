@@ -62,9 +62,14 @@ install_system_files() {
 	fi
 	if [ $INFRARED = 1 ]; then
 		install -D -m 0644 "$F/surface-infrared.service" /etc/systemd/system/surface-infrared.service
+		if wireplumber --version 2>/dev/null | grep -q 'libwireplumber 0\.4'; then
+			install -D -m 0644 "$F/wireplumber-infrared.lua" /etc/wireplumber/main.lua.d/51-surface-infrared.lua
+		else
+			install -D -m 0644 "$F/wireplumber-infrared.conf" /etc/wireplumber/wireplumber.conf.d/51-surface-infrared.conf
+		fi
 	else
 		systemctl disable --now surface-infrared 2>/dev/null || true
-		rm -f /etc/systemd/system/surface-infrared.service
+		rm -f /etc/systemd/system/surface-infrared.service /etc/wireplumber/{main.lua.d/51-surface-infrared.lua,wireplumber.conf.d/51-surface-infrared.conf}
 	fi
 	udevadm control --reload
 	systemctl daemon-reload
