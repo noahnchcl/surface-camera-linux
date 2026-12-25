@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Built-in cameras of Intel IPU6 Surface devices on Ubuntu/Debian with the
 # linux-surface kernel. Run: sudo ./install.sh     Undo: sudo ./uninstall.sh
+# With the infrared camera for face recognition: sudo ./install.sh --infrared
 set -euo pipefail
 
 VERSION=0.1.0
@@ -23,11 +24,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 step() { printf '\n\033[1m[%s] %s\033[0m\n' "$1" "$2"; }
 die() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
 
-BUILD_ONLY=0; FILES_ONLY=0
-case "${1:-}" in
-	--build-only) BUILD_ONLY=1;;    # for testing: changes nothing but packages
-	--files-only) FILES_ONLY=1;;    # update service and settings, keep the built drivers and libcamera
-esac
+BUILD_ONLY=0; FILES_ONLY=0; INFRARED=0
+for arg in "$@"; do
+	case "$arg" in
+		--infrared) INFRARED=1;;        # also the infrared camera (experimental)
+		--build-only) BUILD_ONLY=1;;    # for testing: changes nothing but packages
+		--files-only) FILES_ONLY=1;;    # update service and settings, keep the built drivers and libcamera
+		*) die "unknown option: $arg";;
+	esac
+done
 
 [ "$(id -u)" = 0 ] || die "please run: sudo ./install.sh"
 command -v apt-get >/dev/null || die "this installer needs Ubuntu, Debian or a relative of them"
@@ -43,9 +48,11 @@ install_scripts() { # target directory
 }
 install_system_files() {
 	F="$HERE/files"
+	[ $FILES_ONLY = 0 ] || [ ! -e /etc/systemd/system/surface-infrared.service ] || INFRARED=1
+	IR=""; [ $INFRARED = 0 ] || IR=-infrared
 	install -D -m 0644 "$F/72-surface-camera.rules" /etc/udev/rules.d/72-surface-camera.rules
-	install -D -m 0644 "$F/modprobe.conf" /etc/modprobe.d/surface-camera.conf
-	install -D -m 0644 "$F/modules-load.conf" /etc/modules-load.d/surface-camera.conf
+	install -D -m 0644 "$F/modprobe$IR.conf" /etc/modprobe.d/surface-camera.conf
+	install -D -m 0644 "$F/modules-load$IR.conf" /etc/modules-load.d/surface-camera.conf
 	install -D -m 0644 "$F/surface-camera.service" /etc/systemd/system/surface-camera.service
 	[ -e /etc/surface-camera.conf ] || install -D -m 0644 "$F/surface-camera.conf" /etc/surface-camera.conf
 	if [ -e "$PREFIX/lib/pipewire-fix/libgstpipewire.so" ]; then
@@ -53,9 +60,16 @@ install_system_files() {
 	else
 		rm -f /etc/environment.d/60-surface-camera.conf
 	fi
+	if [ $INFRARED = 1 ]; then
+		install -D -m 0644 "$F/surface-infrared.service" /etc/systemd/system/surface-infrared.service
+	else
+		systemctl disable --now surface-infrared 2>/dev/null || true
+		rm -f /etc/systemd/system/surface-infrared.service
+	fi
 	udevadm control --reload
 	systemctl daemon-reload
 	systemctl enable surface-camera
+	[ $INFRARED = 0 ] || systemctl enable surface-infrared
 }
 
 if [ $FILES_ONLY = 1 ]; then
@@ -86,7 +100,7 @@ echo "Kernel $KVER, compiler $GCC"
 
 step 2/6 "Installing build tools"
 apt-get install -y --no-install-recommends dkms "$GCC" git curl ca-certificates patch xz-utils make g++ meson ninja-build \
-	pkg-config openssl python3-jinja2 python3-yaml python3-ply python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
+	pkg-config openssl python3-jinja2 python3-yaml python3-ply python3-gi python3-numpy v4l-utils gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
 	gstreamer1.0-plugins-base gstreamer1.0-plugins-good libyaml-dev libgnutls28-dev libudev-dev libevent-dev \
 	libegl-dev libgles-dev libdrm-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
@@ -103,12 +117,19 @@ fi
 step 3/6 "Camera drivers for kernel $SERIES"
 SRC="$WORK/kernel"; MOD="$WORK/module"
 as mkdir -p "$MOD"
-for f in drivers/media/i2c/{ov5693,ov13858,dw9719}.c drivers/media/pci/intel/ipu-bridge.c; do
+SOURCES="$(echo drivers/media/i2c/{ov5693,ov13858,dw9719}.c drivers/media/pci/intel/ipu-bridge.c)"
+INT3472=drivers/platform/x86/intel/int3472
+if [ $INFRARED = 1 ]; then
+	SOURCES="$SOURCES $(echo $INT3472/{discrete,discrete_quirks,clk_and_regulator,led}.c) $(echo drivers/media/i2c/{Kconfig,Makefile})"
+fi
+for f in $SOURCES; do
 	as mkdir -p "$SRC/$(dirname "$f")"
 	as curl -fsSL --retry 3 -o "$SRC/$f" "$KERNEL_RAW/v$SERIES-surface/$f" || die "no driver sources for kernel $SERIES"
 done
 as cp -r "$HERE/patches" "$WORK/patches"
-for p in "$WORK"/patches/kernel/*.patch; do
+PATCHES="$(echo "$WORK"/patches/kernel/*.patch)"
+[ $INFRARED = 0 ] || PATCHES="$PATCHES $(echo "$WORK"/patches/kernel-infrared/*.patch)"
+for p in $PATCHES; do
 	if as patch -d "$SRC" -p1 -s -f --dry-run < "$p" >/dev/null; then
 		as patch -d "$SRC" -p1 -s -f --no-backup-if-mismatch < "$p"
 	elif as patch -d "$SRC" -p1 -s -f -R --dry-run < "$p" >/dev/null; then
@@ -127,8 +148,13 @@ LOOP="$(echo "$WORK"/loop/v4l2loopback-*/)"
 while read -r p; do as patch -d "$LOOP" -p1 -s < "$WORK/loop/debian/patches/$p"; done < "$WORK/loop/debian/patches/series"
 as cp "$SRC"/drivers/media/i2c/*.c "$SRC"/drivers/media/pci/intel/ipu-bridge.c "$LOOP"/v4l2loopback{.c,.h,_formats.h} "$MOD/"
 MODULES="ov5693 ov13858 dw9719 ipu-bridge v4l2loopback"
+if [ $INFRARED = 1 ]; then
+	as cp "$SRC"/drivers/media/i2c/vd55g0_patches.h "$SRC/$INT3472"/*.c "$MOD/"
+	MODULES="$MODULES vd55g0 intel_skl_int3472_discrete"
+fi
 as tee "$MOD/Makefile" >/dev/null <<EOF
 obj-m := $(printf '%s.o ' $MODULES)
+intel_skl_int3472_discrete-y := discrete.o discrete_quirks.o clk_and_regulator.o led.o
 EOF
 {
 	echo "PACKAGE_NAME=\"surface-camera\""
@@ -203,6 +229,8 @@ mkdir -p "$PREFIX"
 cp -r "$STAGE/." "$PREFIX/"
 chown -R root:root "$PREFIX"
 install_system_files
+# An update works right away, the first installation needs a restart
+if grep -qs "Surface Front Camera" /sys/devices/virtual/video4linux/*/name; then systemctl start surface-camera || true; fi
 
 step 6/6 "Checking"
 for m in $MODULES; do
@@ -220,3 +248,7 @@ fi
 echo
 echo "Done. Please restart the computer. After that, apps offer"
 echo "\"Surface Front Camera\" and \"Surface Back Camera\"."
+if [ $INFRARED = 1 ]; then
+	echo "The infrared camera is experimental. If a camera is missing after the restart,"
+	echo "run sudo ./install.sh without --infrared and restart again."
+fi

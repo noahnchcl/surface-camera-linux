@@ -1,0 +1,16 @@
+[Unit]
+Description=Surface infrared camera for face recognition (started on demand)
+After=systemd-modules-load.service
+
+[Service]
+Type=notify
+TimeoutStartSec=60
+DynamicUser=yes
+SupplementaryGroups=video
+ExecStart=/usr/bin/python3 -I /opt/surface-camera/bin/surface-camera-relay infrared
+ExecStartPost=+/usr/bin/udevadm trigger --settle --action=add --subsystem-match=video4linux --attr-match=name="Surface Infrared Camera"
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

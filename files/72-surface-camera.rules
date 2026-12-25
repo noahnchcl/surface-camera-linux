@@ -2,3 +2,5 @@
 SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"
 # Hide the 32 raw IPU6 nodes from desktop apps, they are not usable as webcams
 SUBSYSTEM=="video4linux", ATTR{name}=="Intel IPU6 ISYS Capture*", TAG-="uaccess", GROUP="video", MODE="0660"
+# The infrared camera is for face recognition only, keep it out of video apps
+SUBSYSTEM=="video4linux", ATTR{name}=="Surface Infrared Camera", ENV{ID_V4L_CAPABILITIES}="", TAG-="uaccess", GROUP="video", MODE="0660"

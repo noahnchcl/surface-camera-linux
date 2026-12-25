@@ -51,7 +51,7 @@ Then restart. Only the build tools installed with `apt` stay.
 - Ubuntu 24.04 ships PipeWire 1.0.5, with which GNOME Camera can crash when switching cameras. The installer adds a corrected GStreamer plugin next to the original (`/opt/surface-camera/lib/pipewire-fix`), enabled in `/etc/environment.d`.
 - Picture size and orientation: `/etc/surface-camera.conf`, then `sudo systemctl restart surface-camera`
 - Something is wrong? `journalctl -b -u surface-camera` shows what the cameras do.
-- The infrared camera is not supported.
+- **Infrared camera (experimental):** `sudo ./install.sh --infrared` also sets up the VD55G0 infrared camera of the Surface Pro 9 as "Surface Infrared Camera" (`/dev/video52`), meant for face recognition with Howdy. If a camera is missing after the restart, install again without `--infrared`.
 
 ## What it changes
 

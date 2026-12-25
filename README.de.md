@@ -51,7 +51,7 @@ Danach neu starten. Nur die per `apt` installierten Bauwerkzeuge bleiben.
 - Mit dem PipeWire 1.0.5 aus Ubuntu 24.04 kann die GNOME-Kamera-App beim Kamerawechsel abstürzen. Der Installer legt ein korrigiertes GStreamer-Plugin neben das Original (`/opt/surface-camera/lib/pipewire-fix`), eingeschaltet in `/etc/environment.d`.
 - Bildgröße und Ausrichtung: `/etc/surface-camera.conf`, danach `sudo systemctl restart surface-camera`
 - Etwas klappt nicht? `journalctl -b -u surface-camera` zeigt, was die Kameras tun.
-- Die Infrarotkamera wird nicht unterstützt.
+- **Infrarotkamera (experimentell):** `sudo ./install.sh --infrared` richtet zusätzlich die Infrarotkamera VD55G0 des Surface Pro 9 als „Surface Infrared Camera“ (`/dev/video52`) ein, gedacht für die Gesichtserkennung mit Howdy. Fehlt nach dem Neustart eine Kamera, einfach ohne `--infrared` erneut installieren.
 
 ## Lizenz und Dank
 

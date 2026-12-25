@@ -6,6 +6,7 @@
 | `tuning/` | CC0-1.0 | this project; colours measured by ourselves with a chart, gain and lens ranges as measured by joonhoekim |
 | `patches/kernel/0100-*` | GPL-2.0-only | this project, idea from [linux-surface/kernel#180](https://github.com/linux-surface/kernel/pull/180) by loisBreant |
 | `patches/kernel/` (others) | GPL-2.0-only | [surface-pro-9-linux](https://github.com/joonhoekim/surface-pro-9-linux), commit `d3203cc`, unchanged, authors in each file |
+| `patches/kernel-infrared/` | GPL-2.0 | same source, unchanged; `vd55g0` driver by STMicroelectronics, adapted by André Gilerson |
 | `patches/libcamera/` | LGPL-2.1-or-later, parts BSD-2-Clause and CC0-1.0 | same source, unchanged. Its patches with values from the Windows drivers (0021 and those building on it) are left out. |
 | `patches/libcamera/0034-*`, `0035-*` | LGPL-2.1-or-later | libcamera itself, commits `81244e73` and `8b48f906` (after v0.8.0) |
 | `patches/pipewire/` | MIT | this project, changes the GStreamer plugin of [PipeWire](https://pipewire.org) (MIT) |
