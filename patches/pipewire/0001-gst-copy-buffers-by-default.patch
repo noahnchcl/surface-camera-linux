@@ -1,0 +1,18 @@
+gst: copy camera pictures by default
+
+pipewiresrc 1.0.5 hands out memory that PipeWire unmaps as soon as the stream
+stops, while other threads of the application may still read it. GNOME Camera
+crashes that way when switching cameras (gst_video_frame_copy in multiqueue).
+Copying one picture costs little and avoids it.
+
+--- a/src/gst/gstpipewiresrc.c
++++ b/src/gst/gstpipewiresrc.c
+@@ -41,7 +41,7 @@
+ GST_DEBUG_CATEGORY_STATIC (pipewire_src_debug);
+ #define GST_CAT_DEFAULT pipewire_src_debug
+ 
+-#define DEFAULT_ALWAYS_COPY     false
++#define DEFAULT_ALWAYS_COPY     true
+ #define DEFAULT_MIN_BUFFERS     8
+ #define DEFAULT_MAX_BUFFERS     INT32_MAX
+ #define DEFAULT_RESEND_LAST     false
