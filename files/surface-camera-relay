@@ -77,9 +77,7 @@ class Webcam:
         fcntl.ioctl(self.fd, 0xC0D05605, fmt)                       # VIDIOC_S_FMT
         if struct.unpack_from("2I", fmt, 8) != (width, height):
             raise OSError(f"{device} is in use with another size")
-        parm = bytearray(204)
-        struct.pack_into("5I", parm, 0, 2, 0x1000, 0, 1, FPS)
-        fcntl.ioctl(self.fd, 0xC0CC5616, parm)                      # VIDIOC_S_PARM
+        self.set_rate()
         req = bytearray(struct.pack("5I", self.BUFFERS, 2, 1, 0, 0))
         fcntl.ioctl(self.fd, 0xC0145608, req)                       # VIDIOC_REQBUFS
         self.maps = []
@@ -90,6 +88,11 @@ class Webcam:
         self.next = 0
         fcntl.ioctl(self.fd, 0x40045612, struct.pack("I", 2))       # VIDIOC_STREAMON
 
+    def set_rate(self):
+        parm = bytearray(204)
+        struct.pack_into("5I", parm, 0, 2, 0x1000, 0, 1, FPS)
+        fcntl.ioctl(self.fd, 0xC0CC5616, parm)                      # VIDIOC_S_PARM
+
     @staticmethod
     def buffer(index=0, used=0):
         buf = bytearray(88)
@@ -99,6 +102,9 @@ class Webcam:
 
     def write(self, data):
         with self.lock:
+            # Applications can change the rate, browsers write it as 300000/10000.
+            # PipeWire then finds no common format ("no more input formats").
+            self.set_rate()
             # Never dequeue: the driver forgets the queued buffers whenever an
             # application opens the webcam. Writing them in turn is all it needs.
             index, self.next = self.next, (self.next + 1) % len(self.maps)
