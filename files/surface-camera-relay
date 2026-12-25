@@ -300,11 +300,12 @@ class InfraredRelay(Relay):
                 run("media-ctl", "-d", media, "-V", f"{pad} [fmt:Y10_1X10/{self.w}x{self.h}]")
             run("media-ctl", "-d", media, "-l", f'"Intel IPU6 CSI2 {INFRARED_PORT}":1 -> "{INFRARED_NODE}":0 [1]')
             self.exposure = 1000
+            run("v4l2-ctl", "-d", node, f"--set-fmt-video=width={self.w},height={self.h},pixelformat=Y10 ")
+            layout = run("v4l2-ctl", "-d", node, "--get-fmt-video")
+            stride = int(re.search(r"Bytes per Line\s*: (\d+)", layout).group(1))
+            size = stride * self.h      # v4l2-ctl writes the used bytes, "Size Image" has a spare line
             self.cam = subprocess.Popen(
-                ["v4l2-ctl", "-d", node, f"--set-fmt-video=width={self.w},height={self.h},pixelformat=Y10 ",
-                 "--stream-mmap=4", "--stream-to=-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            stride = int(re.search(r"Bytes per Line\s*: (\d+)", run("v4l2-ctl", "-d", node, "--get-fmt-video")).group(1))
-            size = int(re.search(r"Size Image\s*: (\d+)", run("v4l2-ctl", "-d", node, "--get-fmt-video")).group(1))
+                ["v4l2-ctl", "-d", node, "--stream-mmap=4", "--stream-to=-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except (OSError, AttributeError, subprocess.SubprocessError) as e:
             self.log("camera error:", e)
             self.tries += 1
@@ -323,7 +324,7 @@ class InfraredRelay(Relay):
             grey = np.frombuffer(raw, "<u2")[:stride // 2 * self.h].reshape(self.h, -1)[:, :self.w]
             small = grey[::4, ::4]
             # The light only reaches the face: stretch what it lights up
-            high = max(float(np.percentile(small, 98)), 64.0)
+            high = max(float(np.percentile(small, 99.7)), 64.0)
             top = high if top is None else top + 0.2 * (high - top)
             if self.turn[0]:
                 grey = grey[::-1]
@@ -342,7 +343,7 @@ class InfraredRelay(Relay):
         """Too close to the lamp: shorter. Too far away: longer, up to the
         limit of the driver, beyond which the lamp no longer lights."""
         new = self.exposure
-        if burnt > 0.03:
+        if burnt > 0.004:
             new = max(40, int(new * 0.7))
         elif high < 500 and new < 1000:
             new = min(1000, int(new * 1.3) + 1)
